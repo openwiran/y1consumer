@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "y1consumer"
+version = "0.1.0"
+description = "A simple example O-RAN Y1 consumer (Y1_RAI_Subscription, Y1_RAI_Query), compatible with y1prod"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.scripts]
+y1consumer = "y1consumer.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["y1consumer*"]
