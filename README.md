@@ -79,10 +79,26 @@ pip install -e .
 
 Run the following from the y1prod checkout, so that `pki/` is the directory `y1-pki` created.
 
-Subscribe, print notifications until Ctrl-C, then unsubscribe:
+Both the `y1consumer` command and the minimal example default to the settings of the y1prod quick start, so with a
+standard deployment they need no options:
+
+| Option | Default | Comes from |
+|---|---|---|
+| `--api-root` | `https://localhost:8443` | producer port in `examples/producer.json` |
+| `--pki` | `pki` | `y1-pki --out pki`; the CA, certificate and key are `ca.crt`, `<client-id>.crt`, `<client-id>.key` |
+| `--client-id` / `--client-secret` | `consumer-1` / `consumer-1-secret` | `consumers[]` in `examples/producer.json` |
+| `--listen` | `127.0.0.1:9443` | notification server address |
+| `--target` (repeatable) | `1@00101/010040` | UE 1 of the uric simulator |
+
+Subscribe, print notifications until Ctrl-C, then unsubscribe. By default the subscription asks for the statistics
+of the last period and a prediction for the next one (`--validity`):
 
 ```bash
-y1consumer subscribe --pki pki --client-id consumer-1 --client-secret consumer-1-secret --target 1@00101/010040 --target 2@00101/010040#1 --period-ms 2000 --validity=-2000:2000 --validity 1000:2000
+y1consumer subscribe
+```
+
+```bash
+y1consumer subscribe --target 1@00101/010040 --target 2@00101/010040#1 --period-ms 1000
 ```
 
 ```
@@ -90,16 +106,13 @@ y1consumer subscribe --pki pki --client-id consumer-1 --client-secret consumer-1
 [#1] 1@00101/010040           2026-11-29T07:39:48.124Z +1000ms predicted conf=48% thpDL=2.112 Mbps delayDL=6ms distDL=[0,0,0,1,0,0,0,0]
 ```
 
-Run one query. `consumer-2` only has the `Y1_RAI_Query` scope:
+Run one query, here as `consumer-2`, which only has the `Y1_RAI_Query` scope:
 
 ```bash
-y1consumer query --pki pki --client-id consumer-2 --client-secret consumer-2-secret --target 1@00101/010040
+y1consumer query --client-id consumer-2 --client-secret consumer-2-secret
 ```
 
-Run the minimal example. Its defaults match the y1prod quick start: producer on `https://localhost:8443`,
-certificates in `./pki`, client `consumer-1` / `consumer-1-secret`, notifications on `127.0.0.1:9443`, target UE
-`1@00101/010040`. Override any of them with `--api-root`, `--pki`, `--client-id`, `--client-secret`, `--listen`,
-`--target` (repeatable), `--period-ms` and `--count`:
+Run the minimal example. It also takes `--period-ms` and `--count`:
 
 ```bash
 python /path/to/y1consumer/examples/minimal_consumer.py
@@ -111,10 +124,10 @@ python /path/to/y1consumer/examples/minimal_consumer.py --target 2@00101/010040#
 
 Port 9443 is also the default of y1prod's own `y1-consumer`. Stop that one first, or pass a different `--listen`.
 
-Useful options: `--filters AVG_RLC_THROUGHPUT_DL,AVG_PACKET_DELAY_DL` (`analyticsSubsetFilters`), `--bins 0,2,5,10,20`
-(delay histogram edges in ms), `--json` (raw notifications), `--duration N`, `--listen host:port` and `--notify-url`
-(when the producer reaches the consumer at a different address). The client ID and secret can also come from
-`Y1_CLIENT_ID` and `Y1_CLIENT_SECRET`.
+Other `y1consumer` options: `--filters AVG_RLC_THROUGHPUT_DL,AVG_PACKET_DELAY_DL` (`analyticsSubsetFilters`),
+`--bins 0,2,5,10,20` (delay histogram edges in ms), `--json` (raw notifications), `--duration N`, `--ca`, `--cert`,
+`--key` (instead of `--pki`) and `--notify-url` (when the producer reaches the consumer at a different address).
+Run `y1consumer subscribe --help` for the full list.
 
 Target UEs are written `AMF_UE_NGAP_ID@MCCMNC/AMFID[#SST[-SD]]`. With the uric simulator, start it with `--churn 0`
 so the UE identities stay stable. The UEs the producer currently knows are listed by its management API, which is

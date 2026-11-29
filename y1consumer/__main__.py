@@ -1,10 +1,13 @@
 """Command line Y1 consumer.
 
-    y1consumer subscribe --pki pki --client-id consumer-1 --client-secret consumer-1-secret \\
-        --target 1@00101/010040 --target 2@00101/010040#1 --validity=-2000:2000 --validity 1000:2000
+The defaults match a standard y1prod deployment (y1prod README quick start): producer on
+https://localhost:8443, certificates from `y1-pki --out pki` in ./pki, client consumer-1 from
+examples/producer.json, notifications on 127.0.0.1:9443 and UE 1@00101/010040 of the uric simulator.
+From the y1prod checkout:
 
-    y1consumer query --pki pki --client-id consumer-2 --client-secret consumer-2-secret \\
-        --target 1@00101/010040
+    y1consumer subscribe
+    y1consumer subscribe --target 1@00101/010040 --target 2@00101/010040#1 --period-ms 1000
+    y1consumer query --client-id consumer-2 --client-secret consumer-2-secret
 
 `subscribe` creates a periodic RAI subscription, prints every notification until Ctrl-C (or --duration),
 then deletes the subscription. `query` runs one RAI_Query and prints the result.
@@ -26,21 +29,23 @@ from .notifications import NotificationServer
 
 log = logging.getLogger("y1consumer")
 
+DEFAULT_TARGET = "1@00101/010040"
+
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     g = common.add_argument_group("producer and credentials")
     g.add_argument("--api-root", default="https://localhost:8443", help="{apiRoot} of the Y1 producer")
-    g.add_argument("--pki", help="directory with ca.crt and <client-id>.crt/.key (as created by y1-pki)")
+    g.add_argument("--pki", default="pki", help="directory with ca.crt and <client-id>.crt/.key (as created by y1-pki)")
     g.add_argument("--ca", help="CA certificate (default <pki>/ca.crt)")
     g.add_argument("--cert", help="consumer certificate (default <pki>/<client-id>.crt)")
     g.add_argument("--key", help="consumer private key (default <pki>/<client-id>.key)")
-    g.add_argument("--client-id", default=os.environ.get("Y1_CLIENT_ID"), help="OAuth 2.0 client_id [$Y1_CLIENT_ID]")
-    g.add_argument("--client-secret", default=os.environ.get("Y1_CLIENT_SECRET"),
-                   help="OAuth 2.0 client secret [$Y1_CLIENT_SECRET]")
+    g.add_argument("--client-id", default="consumer-1", help="OAuth 2.0 client_id")
+    g.add_argument("--client-secret", default="consumer-1-secret", help="OAuth 2.0 client secret")
     r = common.add_argument_group("analytics request")
-    r.add_argument("--target", action="append", required=True, metavar="UE",
-                   help="target entity AMF_UE_NGAP_ID@MCCMNC/AMFID[#SST[-SD]] (repeatable)")
+    r.add_argument("--target", action="append", metavar="UE",
+                   help=f"target entity AMF_UE_NGAP_ID@MCCMNC/AMFID[#SST[-SD]], repeatable "
+                        f"(default {DEFAULT_TARGET})")
     r.add_argument("--filters", help="analyticsSubsetFilters, e.g. AVG_RLC_THROUGHPUT_DL,AVG_PACKET_DELAY_DL")
     r.add_argument("--bins", help="binRangeList edges in ms for the delay distribution, e.g. 0,2,5,10,20")
     r.add_argument("--json", action="store_true", help="print the raw JSON instead of one line per report")
@@ -56,7 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--notify-url", help="notificationTargetAddress (default derived from --listen)")
     s.add_argument("--period-ms", type=int, default=2000, help="notificationPeriod in ms")
     s.add_argument("--validity", action="append", metavar="START_MS[:DURATION_MS]",
-                   help="expectedValidityPeriodsRelative: -2000:2000 = last 2 s, 1000:2000 = prediction")
+                   help="expectedValidityPeriodsRelative, repeatable: -2000:2000 = last 2 s, 1000:2000 = "
+                        "prediction (default: both, scaled to --period-ms)")
     s.add_argument("--duration", type=float, default=0, help="stop after N seconds (default: until Ctrl-C)")
 
     q = sub.add_parser("query", parents=[common], help="run one RAI_Query")
@@ -66,11 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def make_client(a: argparse.Namespace) -> Y1Client:
-    if a.pki:
-        name = a.client_id or "consumer-1"
-        a.ca = a.ca or os.path.join(a.pki, "ca.crt")
-        a.cert = a.cert or os.path.join(a.pki, f"{name}.crt")
-        a.key = a.key or os.path.join(a.pki, f"{name}.key")
+    a.ca = a.ca or os.path.join(a.pki, "ca.crt")
+    a.cert = a.cert or os.path.join(a.pki, f"{a.client_id}.crt")
+    a.key = a.key or os.path.join(a.pki, f"{a.client_id}.key")
     return Y1Client(a.api_root, ca=a.ca, cert=a.cert, key=a.key,
                     client_id=a.client_id, client_secret=a.client_secret)
 
@@ -129,7 +133,8 @@ def cmd_subscribe(a: argparse.Namespace, targets: list, filters) -> int:
     log.info("notification server listening, target address %s", notify_url)
 
     periods = []
-    for v in a.validity or []:
+    p = a.period_ms
+    for v in a.validity or [f"-{p}:{p}", f"{p}:{p}"]:   # statistics of the last period + prediction
         start, _, dur = v.partition(":")
         periods.append(rai.validity_period(int(start), int(dur) if dur else None))
     body = rai.subscription(targets, notify_url, a.period_ms, periods, filters)
@@ -160,7 +165,7 @@ def main(argv=None) -> None:
     logging.basicConfig(level=getattr(logging, a.log_level.upper(), logging.INFO),
                         format="%(asctime)s %(levelname)-7s %(message)s")
     try:
-        targets = [rai.parse_target(t) for t in a.target]
+        targets = [rai.parse_target(t) for t in a.target or [DEFAULT_TARGET]]
         filters = rai.filter_parameters(
             [f.strip() for f in (a.filters or "").split(",") if f.strip()],
             [int(x) for x in a.bins.split(",")] if a.bins else ())
